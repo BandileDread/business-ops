@@ -29,17 +29,18 @@
 
 ### 4. OS Templates (Completed)
 ✅ **VM Template 9000** (ubuntu-24.04-template) ready  
-✅ **Test VM 101** (popia-test) running
+✅ **Test VM 101** (popia-test) — POPIA Guardian testing  
+✅ **Test VM 102** (vulnscan-test) — VulnScan Africa testing
 
-| VM | ID | Status | Purpose |
-|----|-----|--------|---------|
-| ubuntu-24.04-template | 9000 | Template | Base image for cloning |
-| popia-test | 101 | 🟢 Running | POPIA Guardian testing |
+| VM | ID | Status | Purpose | Specs |
+|----|-----|--------|---------|-------|
+| ubuntu-24.04-template | 9000 | Template | Base image | 2GB RAM, 2 cores |
+| popia-test | 101 | 🟢 Running | POPIA Guardian | 4GB RAM, 2 cores |
+| vulnscan-test | 102 | 🟢 Running | VulnScan Africa | 8GB RAM, 4 cores |
 
-**VM 101 Credentials:**
+**All VM Credentials:**
 - User: `tshephang`
 - Password: `TempPass123!`
-- IP: DHCP (check in VM console)
 
 ---
 
@@ -249,6 +250,149 @@ pm2 startup
 | PM2 | Latest | Install on first boot |
 | Fail2Ban | Latest | Install on first boot |
 | UFW | Latest | Install on first boot |
+
+---
+
+## 🛡️ VulnScan Africa — VM 102 Launch Guide
+
+### VulnScan Stack Requirements
+| Component | Purpose |
+|-----------|---------|
+| Node.js 20 + TypeScript | Backend API |
+| PostgreSQL 15 | Database |
+| Redis 7 | Token blacklist, caching, queues |
+| Docker | Scanner containers (Nuclei, OpenVAS, Prowler) |
+| Nuclei | Web vulnerability scanner |
+
+### Step 1: Access VM 102
+```bash
+# From Proxmox host (192.168.0.50)
+qm console 102
+
+# Login:
+# User: tshephang
+# Password: TempPass123!
+```
+
+### Step 2: One-Command VulnScan Setup
+```bash
+sudo bash << 'VULNSETUP'
+#!/bin/bash
+exec > /var/log/vulnscan-setup.log 2>&1
+set -x
+echo "=== VulnScan Setup Starting ==="
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update && apt-get upgrade -y
+apt-get install -y curl wget git vim htop fail2ban ufw postgresql postgresql-contrib redis-server docker.io
+
+# Start services
+systemctl enable postgresql redis-server docker
+systemctl start postgresql redis-server docker
+
+# Setup PostgreSQL
+sudo -u postgres psql -c "CREATE USER vulnscan WITH PASSWORD 'vulnscan123';"
+sudo -u postgres psql -c "CREATE DATABASE vulnscan OWNER vulnscan;"
+sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE vulnscan TO vulnscan;"
+
+# Node.js 20
+curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+apt-get install -y nodejs
+
+# Global npm packages
+npm install -g pm2 typescript ts-node
+
+# Install Nuclei
+curl -s https://api.github.com/repos/projectdiscovery/nuclei/releases/latest | grep browser_download_url | grep linux_amd64.zip | cut -d '"' -f 4 | wget -qi -
+unzip nuclei*.zip -d /usr/local/bin/
+rm nuclei*.zip
+nuclei -update-templates
+
+# Create app structure
+mkdir -p /opt/vulnscan/{backend,frontend,workers,scripts}
+chown -R tshephang:tshephang /opt/vulnscan
+
+# Firewall
+ufw allow 22/tcp
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw allow 3000/tcp
+ufw allow 3001/tcp
+echo "y" | ufw enable
+
+# Fail2ban
+systemctl enable fail2ban
+systemctl start fail2ban
+
+# Enable password auth
+sed -i 's/PasswordAuthentication no/PasswordAuthentication yes/' /etc/ssh/sshd_config
+systemctl restart sshd
+
+echo "=== VulnScan Setup Complete ==="
+echo "IP: $(ip -4 addr show eth0 | grep -oP '(?<=inet\s)\d+(\.\.\d+){3}')"
+echo "PostgreSQL: postgres://vulnscan:vulnscan123@localhost:5432/vulnscan"
+echo "Redis: localhost:6379"
+echo "Node: $(node --version)"
+echo "Nuclei: $(nuclei -version 2>&1 | head -1)"
+VULNSETUP
+```
+
+### Step 3: Deploy VulnScan Code
+```bash
+# SSH into VM 102
+ssh tshephang@192.168.0.xxx
+
+# Clone the repo
+cd /opt/vulnscan
+git clone https://github.com/klausDREAD/vulnscan-africa.git .
+
+# Backend setup
+cd backend
+cp .env.example .env
+# Edit .env with database credentials
+npm install
+npm run migrate
+npm run build
+
+# Start with PM2
+pm2 start dist/server.js --name vulnscan-api
+pm2 start src/worker-entrypoint.ts --name vulnscan-workers
+```
+
+### Step 4: Environment Variables (.env)
+```bash
+# Database
+DATABASE_URL=postgresql://vulnscan:vulnscan123@localhost:5432/vulnscan
+
+# Redis
+REDIS_URL=redis://localhost:6379
+
+# JWT
+JWT_SECRET=your-super-secret-jwt-key-change-in-production
+JWT_REFRESH_SECRET=your-refresh-secret-change-in-production
+JWT_EXPIRY=15m
+JWT_REFRESH_EXPIRY=7d
+
+# PayFast (test credentials)
+PAYFAST_MERCHANT_ID=10000100
+PAYFAST_MERCHANT_KEY=46f0cd694581a
+PAYFAST_PASSPHRASE=optional-passphrase
+PAYFAST_SANDBOX=true
+
+# App
+PORT=3000
+NODE_ENV=development
+FRONTEND_URL=http://localhost:80
+```
+
+---
+
+## 📋 Complete Lab Summary
+
+| VM | Product | Stack | DB | Status |
+|----|---------|-------|-----|--------|
+| 101 | POPIA Guardian | Node.js, Docker | None | 🟢 Ready |
+| 102 | VulnScan Africa | Node.js, PostgreSQL, Redis, Docker | PostgreSQL + Redis | 🟢 Ready |
 
 ---
 
