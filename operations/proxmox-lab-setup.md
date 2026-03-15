@@ -30,13 +30,15 @@
 ### 4. OS Templates (Completed)
 ✅ **VM Template 9000** (ubuntu-24.04-template) ready  
 ✅ **Test VM 101** (popia-test) — POPIA Guardian testing  
-✅ **Test VM 102** (vulnscan-test) — VulnScan Africa testing
+✅ **Test VM 102** (vulnscan-test) — VulnScan Africa testing  
+✅ **Test VM 103** (cloud-storage) — Nextcloud + Immich (iCloud replacement)
 
 | VM | ID | Status | Purpose | Specs |
 |----|-----|--------|---------|-------|
 | ubuntu-24.04-template | 9000 | Template | Base image | 2GB RAM, 2 cores |
 | popia-test | 101 | 🟢 Running | POPIA Guardian | 4GB RAM, 2 cores |
 | vulnscan-test | 102 | 🟢 Running | VulnScan Africa | 8GB RAM, 4 cores |
+| cloud-storage | 103 | 🟢 Running | iCloud Replacement | 4GB RAM, 2 cores, 123GB |
 
 **All VM Credentials:**
 - User: `tshephang`
@@ -393,6 +395,164 @@ FRONTEND_URL=http://localhost:80
 |----|---------|-------|-----|--------|
 | 101 | POPIA Guardian | Node.js, Docker | None | 🟢 Ready |
 | 102 | VulnScan Africa | Node.js, PostgreSQL, Redis, Docker | PostgreSQL + Redis | 🟢 Ready |
+| 103 | Cloud Storage | Docker, Nextcloud, Immich | PostgreSQL | 🟢 Ready |
+
+---
+
+## ☁️ Cloud Storage — VM 103 Launch Guide
+
+**Purpose:** Replace iCloud with self-hosted Nextcloud + Immich  
+**Storage:** 123GB disk (expandable from 1.26TB pool)
+
+### What You Get
+| App | Purpose | Mobile App | Best For |
+|-----|---------|------------|----------|
+| **Nextcloud** | File sync, documents, any file type | ✅ Yes | PDFs, docs, general storage |
+| **Immich** | Photo/video backup with AI search | ✅ Yes | Photos, videos (better UI than Nextcloud) |
+
+### Step 1: Access VM 103
+```bash
+# From Proxmox host (192.168.0.50)
+qm console 103
+
+# Login:
+# User: tshephang
+# Password: TempPass123!
+```
+
+### Step 2: One-Command Cloud Setup
+```bash
+sudo bash << 'CLOUDSETUP'
+#!/bin/bash
+exec > /var/log/cloud-setup.log 2>&1
+set -x
+echo "=== Cloud Storage Setup Starting ==="
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update && apt-get upgrade -y
+apt-get install -y curl wget git vim htop fail2ban ufw docker.io docker-compose
+
+# Start Docker
+systemctl enable docker
+systemctl start docker
+
+# Create directories
+mkdir -p /opt/cloud/{nextcloud,immich}
+chown -R tshephang:tshephang /opt/cloud
+
+# Nextcloud + PostgreSQL setup
+cd /opt/cloud/nextcloud
+cat > docker-compose.yml << 'NEXTCLOUD'
+version: '3.8'
+services:
+  db:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: nextcloud123
+    volumes:
+      - ./db:/var/lib/postgresql/data
+
+  app:
+    image: nextcloud:latest
+    restart: always
+    ports:
+      - "8080:80"
+    links:
+      - db
+    volumes:
+      - ./data:/var/www/html
+    environment:
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: nextcloud123
+      POSTGRES_HOST: db
+NEXTCLOUD
+
+# Immich setup
+cd /opt/cloud/immich
+curl -o docker-compose.yml https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml
+curl -o .env https://github.com/immich-app/immich/releases/latest/download/example.env
+
+# Update Immich .env
+sed -i 's/DB_PASSWORD=.*/DB_PASSWORD=immich123/' .env
+sed -i 's/UPLOAD_LOCATION=.*/UPLOAD_LOCATION=./uploads/' .env
+
+# Firewall
+ufw allow 22/tcp
+ufw allow 8080/tcp   # Nextcloud
+ufw allow 2283/tcp   # Immich
+echo "y" | ufw enable
+
+# Fail2ban
+systemctl enable fail2ban
+systemctl start fail2ban
+
+# Enable password auth
+sed -i 's/PasswordAuthentication no/PasswordAuthentication yes/' /etc/ssh/sshd_config
+systemctl restart sshd
+
+echo "=== Cloud Storage Setup Complete ==="
+echo "IP: $(ip -4 addr show eth0 | grep -oP '(?<=inet\s)\d+(\.\d+){3}')"
+echo ""
+echo "Nextcloud: http://$(ip -4 addr show eth0 | grep -oP '(?<=inet\s)\d+(\.\d+){3}'):8080"
+echo "Immich: http://$(ip -4 addr show eth0 | grep -oP '(?<=inet\s)\d+(\.\d+){3}'):2283"
+echo ""
+echo "Start services:"
+echo "  cd /opt/cloud/nextcloud && docker-compose up -d"
+echo "  cd /opt/cloud/immich && docker-compose up -d"
+CLOUDSETUP
+```
+
+### Step 3: Start Services
+```bash
+# Start Nextcloud
+cd /opt/cloud/nextcloud
+docker-compose up -d
+
+# Start Immich
+cd /opt/cloud/immich
+docker-compose up -d
+
+# Check status
+docker ps
+```
+
+### Step 4: Mobile Setup
+
+**Nextcloud App:**
+1. Download Nextcloud app (iOS/Android)
+2. Server: `http://192.168.0.xxx:8080`
+3. Login: Create admin account on first web visit
+4. Enable auto-upload for files
+
+**Immich App:**
+1. Download Immich app
+2. Server: `http://192.168.0.xxx:2283`
+3. Login: Create account in web UI first
+4. Enable auto-backup for photos/videos
+
+### Access URLs (after setup)
+- **Nextcloud:** http://192.168.0.xxx:8080
+- **Immich:** http://192.168.0.xxx:2283
+
+### Usage Flow
+1. **Auto-upload** enabled on phone → deletes local copies
+2. **Browse app** anytime → tap file → downloads on demand
+3. **Share** directly from app to Instagram/WhatsApp
+4. **Delete locally** after share → file stays on server
+
+---
+
+## 📋 Complete Lab Summary
+
+| VM | Product | Stack | DB | Status |
+|----|---------|-------|-----|--------|
+| 101 | POPIA Guardian | Node.js, Docker | None | 🟢 Ready |
+| 102 | VulnScan Africa | Node.js, PostgreSQL, Redis, Docker | PostgreSQL + Redis | 🟢 Ready |
+| 103 | Cloud Storage | Docker, Nextcloud, Immich | PostgreSQL | 🟢 Ready |
 
 ---
 
