@@ -129,4 +129,127 @@ apt update && apt upgrade -y
 
 ---
 
+## 🚀 POPIA Guardian - Morning Launch Guide
+
+### Step 1: Access the VM
+```bash
+# From Proxmox host (192.168.0.50)
+qm console 101
+
+# Login with:
+# User: tshephang
+# Password: TempPass123!
+```
+
+### Step 2: Run One-Command Setup
+```bash
+# Copy-paste this entire block into the VM:
+sudo bash << 'SETUP'
+#!/bin/bash
+exec > /var/log/popai-setup.log 2>&1
+set -x
+echo "=== POPIA Setup Starting ==="
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update && apt-get upgrade -y
+apt-get install -y curl wget git vim htop fail2ban ufw
+
+# Docker
+curl -fsSL https://get.docker.com | sh
+usermod -aG docker tshephang
+
+# Node.js 20
+curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+apt-get install -y nodejs npm
+
+# PM2
+npm install -g pm2
+
+# Create app structure
+mkdir -p /opt/popiaguardian/{frontend,backend,scripts}
+chown -R tshephang:tshephang /opt/popiaguardian
+
+# Firewall
+ufw allow 22/tcp
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw allow 3000/tcp
+echo "y" | ufw enable
+
+# Fail2ban
+systemctl enable fail2ban
+systemctl start fail2ban
+
+# Enable password auth for now
+sed -i 's/PasswordAuthentication no/PasswordAuthentication yes/' /etc/ssh/sshd_config
+systemctl restart sshd
+
+echo "=== Setup Complete ==="
+echo "IP: $(ip -4 addr show eth0 | grep -oP '(?<=inet\s)\d+(\.\d+){3}')"
+echo "Docker: $(docker --version)"
+echo "Node: $(node --version)"
+echo "npm: $(npm --version)"
+SETUP
+```
+
+### Step 3: Check IP Address
+```bash
+ip addr show eth0 | grep "inet "
+# Note the IP (e.g., 192.168.0.xxx)
+```
+
+### Step 4: Deploy POPIA (From Your Laptop)
+```bash
+# SSH into the VM
+ssh tshephang@192.168.0.xxx
+
+# Clone your POPIA repo
+cd /opt/popiaguardian
+git clone https://github.com/klausDREAD/popiaguardian.git .
+
+# Or create new structure
+mkdir -p frontend backend
+cd backend && npm init -y
+cd ../frontend && npm create vite@latest . -- --template react
+```
+
+### Step 5: Start Services
+```bash
+cd /opt/popiaguardian
+
+# Backend
+cd backend
+npm install express cors dotenv
+pm2 start app.js --name popia-backend
+
+# Frontend (in new terminal)
+cd ../frontend
+npm install
+npm run build
+pm2 serve dist 80 --name popia-frontend
+
+# Save PM2 config
+pm2 save
+pm2 startup
+```
+
+### Step 6: Test
+- Frontend: http://192.168.0.xxx
+- Backend API: http://192.168.0.xxx:3000
+
+---
+
+## 📋 POPIA Stack Summary
+
+| Component | Version | Status |
+|-----------|---------|--------|
+| Ubuntu | 24.04 LTS | ✅ VM Ready |
+| Docker | Latest | Install on first boot |
+| Node.js | 20.x | Install on first boot |
+| PM2 | Latest | Install on first boot |
+| Fail2Ban | Latest | Install on first boot |
+| UFW | Latest | Install on first boot |
+
+---
+
 *Document everything. Security first. Scale smart.* 🔧
